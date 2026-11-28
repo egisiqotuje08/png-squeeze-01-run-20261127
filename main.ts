@@ -367,9 +367,9 @@ const chunkBytes = (form) =>
   (form.plte === null ? 0 : 12 + form.plte.length) + (form.trns === null ? 0 : 12 + form.trns.length) + 57;
 
 // ---------- Deflate: single + block-split (fresh Huffman per block) ----------
-function chunkedDeflate(raw, chunkSize) {
+function chunkedDeflate(raw, chunkSize, strategy = constants.Z_DEFAULT_STRATEGY) {
   return new Promise((resolve, reject) => {
-    const d = createDeflateRaw({ level: 9, memLevel: 9 });
+    const d = createDeflateRaw({ level: 9, memLevel: 9, strategy });
     const parts = [];
     d.on('data', (c) => parts.push(c));
     d.on('error', reject);
@@ -399,11 +399,18 @@ function chunkedDeflate(raw, chunkSize) {
   });
 }
 async function bestDeflate(raw) {
+  // Candidates: single stream (default + filtered strategies) and block-split
+  // streams (fresh Huffman per block) at 128/256/512 KiB, plus filtered at
+  // 256 KiB (measured best on rich RGB data). Smallest wins.
   let best = deflateSync(raw, { level: 9, memLevel: 9 });
+  const singleF = deflateSync(raw, { level: 9, memLevel: 9, strategy: constants.Z_FILTERED });
+  if (singleF.length < best.length) best = singleF;
   for (const cs of [131072, 262144, 524288]) {
     const z = await chunkedDeflate(raw, cs);
     if (z.length < best.length) best = z;
   }
+  const zf = await chunkedDeflate(raw, 262144, constants.Z_FILTERED);
+  if (zf.length < best.length) best = zf;
   return best;
 }
 
